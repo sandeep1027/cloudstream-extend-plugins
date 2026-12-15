@@ -259,7 +259,8 @@ class TorrinProvider : MainAPI() {
             return bestPerQuality.isNotEmpty()
         }
 
-        // Episode data: "infoHash|fileIdx|quality|size|seeders|source"
+        // Episode data: "infoHash|fileIdx|quality|size|seeders|source|season|episode"
+        // (the last two are absent in data saved by older versions)
         val parts = data.split("|")
         val infoHash = parts.getOrNull(0).orEmpty()
         val fileIdx = parts.getOrNull(1)?.toIntOrNull()
@@ -267,6 +268,8 @@ class TorrinProvider : MainAPI() {
         val size = parts.getOrNull(3).orEmpty()
         val seedCount = parts.getOrNull(4).orEmpty()
         val source = parts.getOrNull(5).orEmpty()
+        val season = parts.getOrNull(6)?.toIntOrNull()
+        val episode = parts.getOrNull(7)?.toIntOrNull()
         if (infoHash.length !in 32..64) return false
         val details = listOfNotNull(
             label.takeIf { it.isNotBlank() },
@@ -278,7 +281,7 @@ class TorrinProvider : MainAPI() {
             newExtractorLink(
                 source = name,
                 name = details.ifBlank { "Torrent stream" },
-                url = magnet(infoHash, fileIdx),
+                url = magnet(infoHash, fileIdx, season, episode),
                 type = ExtractorLinkType.MAGNET
             ) {
                 quality = qualityValue(label)
@@ -520,7 +523,7 @@ class TorrinProvider : MainAPI() {
                 seeders(s).takeIf { it > 0 }?.toString()?.let { "$it seeders" },
                 sourceOf(s).takeIf { it.isNotBlank() }
             ).joinToString(" • ")
-            newEpisode(episodeData(s), {
+            newEpisode(episodeData(s, seasonNum, episodeNum), {
                 name = cleanEpisodeName(raw, meta.name)
                 season = seasonNum
                 episode = episodeNum
@@ -532,13 +535,17 @@ class TorrinProvider : MainAPI() {
             .take(MAX_EPISODES)
     }
 
-    private fun episodeData(s: TorrentioStream): String = listOf(
+    /** A null fileIdx stays empty so no cs_file=0 is sent; the app then uses the
+     * season and episode hint instead of wrongly taking file 0. */
+    private fun episodeData(s: TorrentioStream, season: Int, episode: Int): String = listOf(
         s.infoHash.orEmpty(),
-        (s.fileIdx ?: 0).toString(),
+        s.fileIdx?.toString().orEmpty(),
         qualityLabel(s),
         sizeOf(s),
         seeders(s).toString(),
-        sourceOf(s)
+        sourceOf(s),
+        season.toString(),
+        episode.toString()
     ).joinToString("|")
 
     private suspend fun magnetLink(
@@ -561,8 +568,14 @@ class TorrinProvider : MainAPI() {
         }
     }
 
-    private fun magnet(infoHash: String, fileIdx: Int?): String =
-        "magnet:?xt=urn:btih:$infoHash" + (fileIdx?.let { "&cs_file=$it" } ?: "")
+    private fun magnet(infoHash: String, fileIdx: Int?, season: Int? = null, episode: Int? = null): String =
+        "magnet:?xt=urn:btih:$infoHash" +
+            (fileIdx?.let { "&cs_file=$it" } ?: "") +
+            episodeHint(season, episode)
+
+    /** cs_season / cs_episode: lets the app pick the episode by file name when no cs_file is given. */
+    private fun episodeHint(season: Int?, episode: Int?): String =
+        if (episode == null) "" else (season?.let { "&cs_season=$it" } ?: "") + "&cs_episode=$episode"
 
     /** Second line of torrentio's `name` field: "4k DV | HDR10+", "1080p HEVC", ... */
     private fun qualityLabel(s: TorrentioStream): String {
