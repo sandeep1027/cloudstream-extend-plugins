@@ -289,7 +289,8 @@ class TraktProvider : MainAPI() {
             return emitted > 0
         }
 
-        // Episode data: "infoHash|fileIdx|quality|size|seeders|source"
+        // Episode data: "infoHash|fileIdx|quality|size|seeders|source|season|episode"
+        // (the last two are absent in data saved by older versions)
         val parts = data.split("|")
         val infoHash = parts.getOrNull(0).orEmpty()
         val fileIdx = parts.getOrNull(1)?.toIntOrNull()
@@ -297,6 +298,8 @@ class TraktProvider : MainAPI() {
         val size = parts.getOrNull(3).orEmpty()
         val seedCount = parts.getOrNull(4).orEmpty()
         val source = parts.getOrNull(5).orEmpty()
+        val season = parts.getOrNull(6)?.toIntOrNull()
+        val episode = parts.getOrNull(7)?.toIntOrNull()
         if (infoHash.length !in 32..64) return false
         val details = listOfNotNull(
             label.takeIf { it.isNotBlank() },
@@ -309,7 +312,7 @@ class TraktProvider : MainAPI() {
                 newExtractorLink(
                     source = name,
                     name = "• $debrid • ${details.ifBlank { "Torrent stream" }}",
-                    url = magnet(infoHash, fileIdx, debrid),
+                    url = magnet(infoHash, fileIdx, debrid, season, episode),
                     type = ExtractorLinkType.MAGNET
                 ) {
                     quality = qualityValue(label)
@@ -517,7 +520,7 @@ class TraktProvider : MainAPI() {
                 seeders(s).takeIf { it > 0 }?.toString()?.let { "$it seeders" },
                 sourceOf(s).takeIf { it.isNotBlank() }
             ).joinToString(" • ")
-            newEpisode(episodeData(s), {
+            newEpisode(episodeData(s, seasonNum, episodeNum), {
                 name = cleanEpisodeName(raw, meta.name)
                 season = seasonNum
                 episode = episodeNum
@@ -529,13 +532,17 @@ class TraktProvider : MainAPI() {
             .take(MAX_EPISODES)
     }
 
-    private fun episodeData(s: TorrentioStream): String = listOf(
+    /** A null fileIdx stays empty so no cs_file=0 is sent; the app then uses the
+     * season and episode hint instead of wrongly taking file 0. */
+    private fun episodeData(s: TorrentioStream, season: Int, episode: Int): String = listOf(
         s.infoHash.orEmpty(),
-        (s.fileIdx ?: 0).toString(),
+        s.fileIdx?.toString().orEmpty(),
         qualityLabel(s),
         sizeOf(s),
         seeders(s).toString(),
-        sourceOf(s)
+        sourceOf(s),
+        season.toString(),
+        episode.toString()
     ).joinToString("|")
 
     /** One extractor entry for a (stream, quality, debrid) triple. */
@@ -566,9 +573,16 @@ class TraktProvider : MainAPI() {
      *  - cs_debrid=<n>   which debrid the user chose (Torrin / TorBox)
      * Both are stripped by the debrid clients before submission.
      */
-    private fun magnet(infoHash: String, fileIdx: Int?, debrid: String): String =
+    private fun magnet(
+        infoHash: String,
+        fileIdx: Int?,
+        debrid: String,
+        season: Int? = null,
+        episode: Int? = null,
+    ): String =
         "magnet:?xt=urn:btih:$infoHash" +
             (fileIdx?.let { "&cs_file=$it" } ?: "") +
+            (if (episode == null) "" else (season?.let { "&cs_season=$it" } ?: "") + "&cs_episode=$episode") +
             "&cs_debrid=$debrid"
 
     /** Second line of torrentio's `name` field: "4k DV | HDR10+", "1080p HEVC", ... */
